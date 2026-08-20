@@ -1,8 +1,18 @@
-Navbat mexanizmi (fayl orqali), belgilanadigan kanallar ro'yxati va kalit so'z bo'yicha kuzatuv bilan ishlaydigan Telethon kodi:
+Tizimni xavfsiz va barqaror ishlatish uchun zarur bo'lgan konfiguratsiya va kod namunalari:
+
+1. Muhit fayli ruxsatlarini sozlash (.env)
+
+Maxfiy ma'lumotlar saqlanadigan .env fayliga faqat fayl egasi o'qish va yozish huquqiga ega bo'lishi uchun Terminalda quyidagi buyruq bajariladi:
+
+Bash
+chmod 600 .env
+2. Telethon kodi (SIGTERM signalini ushlash)
+
+Python dasturida Linux tomonidan yuboriladigan SIGTERM signalini to'g'ri ushlab olish va resurslarni xavfsiz yopish:
 
 Python
 import os
-import json
+import signal
 import asyncio
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
@@ -12,67 +22,51 @@ API_ID = int(os.getenv("API_ID", 0))
 API_HASH = os.getenv("API_HASH", "")
 SESSION_STRING = os.getenv("SESSION_STRING", "")
 
-# Administrator tomonidan qat'iy belgilangan kanallar va kalit so'zlar
-ADMIN_CHANNELS = ["@test_kanal1", "@test_kanal2", -100123456789]
-KEYWORDS = ["python", "telethon", "vakansiya"]
-
-QUEUE_FILE = "queue_data.json"
-
-def save_to_queue(data):
-    queue = []
-    if os.path.exists(QUEUE_FILE):
-        try:
-            with open(QUEUE_FILE, "r", encoding="utf-8") as f:
-                queue = json.load(f)
-        except json.JSONDecodeError:
-            queue = []
-    
-    queue.append(data)
-    
-    with open(QUEUE_FILE, "w", encoding="utf-8") as f:
-        json.dump(queue, f, ensure_ascii=False, indent=2)
-
 client = TelegramClient(StringSession(SESSION_STRING), API_ID, API_HASH)
 
-# Belgilangan kanallarni va yangi xabarlarni kuzatish
-@client.on(events.NewMessage(chats=ADMIN_CHANNELS))
-async def keyword_monitor(event):
-    try:
-        text = event.raw_text.lower()
-        
-        # Kalit so'z bo'yicha tekshirish
-        if any(keyword in text for keyword in KEYWORDS):
-            message_data = {
-                "chat_id": event.chat_id,
-                "message_id": event.id,
-                "text": event.raw_text,
-                "date": str(event.date)
-            }
-            # Navbatga (faylga) saqlash
-            save_to_queue(message_data)
-            print(f"[NAVBA TGA QO'SHILDI] Xabar ID: {event.id}")
-
-    except PeerFloodError:
-        print("[Xato] PeerFloodError: Akkountga spamblok cheklovi qo'yilgan.")
-    except FloodWaitError as e:
-        print(f"[Xato] FloodWaitError: {e.seconds} soniya кутиш kerak.")
-        await asyncio.sleep(e.seconds)
-    except Exception as e:
-        print(f"[Boshqa xatolik]: {e}")
+# SIGTERM signalini ushlash va mijozni xavfsiz to'xtatish
+def handle_sigterm():
+    print("SIGTERM signali qabul qilindi. Tizim to'xtatilmoqda...")
+    asyncio.create_task(client.disconnect())
 
 async def main():
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, handle_sigterm)
+
     await client.start()
-    print("Kanallar kuzatuv ostida...")
+    print("Skript ishga tushdi...")
     await client.run_until_disconnected()
 
 if __name__ == "__main__":
-    asyncio.run(main())
-Koddagi asosiy mexanizmlar:
+    try:
+        asyncio.run(main())
+    except (KeyboardInterrupt, SystemExit):
+        print("Dastur to'xtatildi.")
+3. Systemd servis fayli (/etc/systemd/system/mybot.service)
 
-ADMIN_CHANNELS: Kanallar ro'yxati kod ichida administrator tomonidan qat'iy belgilangan.
+Xizmat xatolik bilan to'xtab qolganda qayta ishga tushishi uchun Restart=on-failure parametri bilan sozlanadi:
 
-chats=ADMIN_CHANNELS: Event handler faqat ko'rsatilgan kanallardagi xabarlarni tutib oladi.
+Ini, TOML
+[Unit]
+Description=Telethon Bot Service
+After=network.target
 
-Kalit so mezonlari: any(keyword in text ...) yordamida kamida bitta kalit so'z borligi tekshiriladi.
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/path/to/your/app
+EnvironmentFile=/path/to/your/app/.env
+ExecStart=/path/to/your/app/venv/bin/python main.py
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=10s
 
-Faylli Navbat (Queue): Mos kelgan xabarlar queue_data.json fayliga ketma-ket yozib boriladi.
+[Install]
+WantedBy=multi-user.target
+Sozlamalarni faollashtirish:
+
+Bash
+sudo systemctl daemon-reload
+sudo systemctl enable mybot.service
+sudo systemctl start mybot.service
